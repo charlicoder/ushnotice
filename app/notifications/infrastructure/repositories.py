@@ -401,6 +401,17 @@ class NotificationRepository:
     async def get_by_id(self, pk: str) -> Notification | None:
         return await self._db.get(Notification, pk)
 
+    async def get_by_id_with_history(self, pk: str) -> Notification | None:
+        from sqlalchemy.orm import selectinload
+
+        stmt = (
+            select(Notification)
+            .options(selectinload(Notification.status_history))
+            .where(Notification.id == pk)
+        )
+        result = await self._db.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def update_status(
         self,
         notification: Notification,

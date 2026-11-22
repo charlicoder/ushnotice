@@ -66,7 +66,7 @@ async def get_notification(
     repo = NotificationRepository(db)
     attempt_repo = NotificationAttemptRepository(db)
 
-    notification = await repo.get_by_id(notification_id)
+    notification = await repo.get_by_id_with_history(notification_id)
     if not notification:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
 
@@ -96,7 +96,7 @@ async def resend_notification(
     db: DBSession,
 ) -> dict[str, str]:
     repo = NotificationRepository(db)
-    notification = await repo.get_by_id(notification_id)
+    notification = await repo.get_by_id_with_history(notification_id)
     if not notification:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found")
 
