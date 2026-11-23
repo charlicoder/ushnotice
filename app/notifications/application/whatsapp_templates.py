@@ -30,8 +30,8 @@ from app.core.config import get_settings
 # ── Template names (constants) ────────────────────────────────────────────────
 
 # Sent to the RECIPIENT when a gift voucher is created by a sender.
-TEMPLATE_GIFT_VOUCHER_NOTIFICATION = "ush_gift_voucher_notification"
-TEMPLATE_GIFT_VOUCHER_NOTIFICATION_ID = "3303773023154347"
+TEMPLATE_GIFT_VOUCHER_NOTIFICATION = "ush_gift_voucher_utility"
+TEMPLATE_GIFT_VOUCHER_NOTIFICATION_ID = "3623386854487817"
 
 # Sent to the RECIPIENT when a gift voucher booking is confirmed (redeemed).
 TEMPLATE_GIFT_BOOKING_CONFIRMATION = "ush_gitf_booking_confirmation"
@@ -74,7 +74,7 @@ def build_gift_voucher_notification_components(gctx: dict) -> list[dict]:
         gctx.get("header_image_url")
         or gctx.get("image")
         or default_img
-        or "https://ushspa.co/images/bg-01.jpg"
+        or "https://ushwellness.com/images/ush_banner.jpg"
     )
 
     body_params = [
