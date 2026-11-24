@@ -31,7 +31,21 @@ class RefundApprovedHandler:
         refund_id = str(data.get("refund_id") or "")
         refund_number = str(data.get("refund_number") or "")
         booking_id = str(data.get("booking_id") or "")
-        booking_ref = str(data.get("booking_reference") or data.get("booking_number") or "")
+        voucher_id = str(data.get("voucher_id") or "")
+        voucher_number = str(data.get("voucher_number") or "")
+        source_document_type = str(data.get("source_document_type") or "").strip()
+        source_document_id = str(data.get("source_document_id") or "").strip()
+        if not source_document_id:
+            if booking_id:
+                source_document_type = "booking"
+                source_document_id = booking_id
+            elif voucher_id:
+                source_document_type = source_document_type or "gift_voucher"
+                source_document_id = voucher_id
+        if not source_document_type and source_document_id:
+            source_document_type = "booking" if booking_id else "gift_voucher"
+        booking_ref = str(data.get("booking_reference") or data.get("booking_number") or voucher_number or "")
+        doc_label = f"booking {booking_ref}" if source_document_type == "booking" else f"gift voucher {booking_ref}"
         amount = str(data.get("refund_amount") or data.get("approved_amount") or data.get("amount") or "")
         fee = str(data.get("cancellation_fee") or "0.000")
         refund_method = str(data.get("refund_method") or "loyalty_points").lower().strip()
@@ -52,11 +66,11 @@ class RefundApprovedHandler:
 
         # ── Money Refund Approved: Create credit note in ushanr ──────────────
         cn_result = None
-        if booking_id:
+        if source_document_type and source_document_id:
             cn_result = await trigger_credit_note(
-                source_document_type="booking",
-                source_document_id=booking_id,
-                notes=f"Approved refund {refund_number} (MONEY) for booking {booking_ref}".strip(),
+                source_document_type=source_document_type,
+                source_document_id=source_document_id,
+                notes=f"Approved refund {refund_number} (MONEY) for {doc_label}".strip(),
                 correlation_id=correlation_id,
                 cancellation_fee=fee,
                 refund_amount=amount,
@@ -66,6 +80,20 @@ class RefundApprovedHandler:
                 processed_by=processed_by or None,
                 record_refund_payment=False,  # Outbound payment recorded upon process_refund
             )
+            if cn_result is None and source_document_type == "gift_voucher":
+                cn_result = await trigger_credit_note(
+                    source_document_type="gift_voucher_purchase",
+                    source_document_id=source_document_id,
+                    notes=f"Approved refund {refund_number} (MONEY) for {doc_label}".strip(),
+                    correlation_id=correlation_id,
+                    cancellation_fee=fee,
+                    refund_amount=amount,
+                    refund_method=refund_method,
+                    refund_number=refund_number,
+                    branch_id=branch_id or None,
+                    processed_by=processed_by or None,
+                    record_refund_payment=False,
+                )
 
         # ── Link credit note to refund in ushbooknpay ─────────────────────────
         credit_note_number = cn_result.get("invoice_name") if cn_result else None
