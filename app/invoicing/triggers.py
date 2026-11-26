@@ -197,6 +197,15 @@ async def trigger_booking_invoice(
     service_name = data.get("service_name") or ""
     if service_name:
         notes += f" — {service_name}"
+    _pricing = data.get("pricing") or {}
+    _disc = Decimal(str(data.get("discount") or _pricing.get("discount") or 0))
+    if _disc > Decimal("0"):
+        _tot = Decimal(str(data.get("total_amount") or _pricing.get("total") or 0))
+        _sub = _tot + _disc
+        _req_by = str(data.get("discount_requested_by") or _pricing.get("discount_requested_by") or "").strip()
+        _curr = str(data.get("currency") or _pricing.get("currency") or "KWD")
+        _req_part = f" (Requested by: {_req_by})" if _req_by else ""
+        notes += f" | Subtotal: {_sub:.3f} {_curr} | Discount: -{_disc:.3f} {_curr}{_req_part} | Final Total: {_tot:.3f} {_curr}"
 
     client = UshanrClient()
     try:
@@ -439,6 +448,14 @@ async def trigger_voucher_invoice(
             phone=sender_phone,
         )
         tot_amount = Decimal(str(data.get("total_amount") or 0))
+        v_notes = f"Gift Voucher{f' {voucher_number}' if voucher_number else ''}"
+        v_disc = Decimal(str(data.get("discount") or 0))
+        if v_disc > Decimal("0"):
+            v_sub = tot_amount + v_disc
+            v_req_by = str(data.get("discount_requested_by") or "").strip()
+            v_curr = str(data.get("currency") or "KWD")
+            v_req_part = f" (Requested by: {v_req_by})" if v_req_by else ""
+            v_notes += f" | Subtotal: {v_sub:.3f} {v_curr} | Discount: -{v_disc:.3f} {v_curr}{v_req_part} | Final Total: {tot_amount:.3f} {v_curr}"
         result = await client.create_invoice(
             company_id=company_id,
             partner_id=partner_id,
@@ -448,7 +465,7 @@ async def trigger_voucher_invoice(
             source_document_id=voucher_id,
             source_document_ref=voucher_number,
             currency_code="KWD",
-            notes=f"Gift Voucher{f' {voucher_number}' if voucher_number else ''}",
+            notes=v_notes,
             lines=lines,
             is_paid=True,
             payment_status="paid",

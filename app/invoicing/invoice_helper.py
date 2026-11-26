@@ -121,15 +121,18 @@ def build_booking_invoice_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
         or data.get("total_amount")
         or pricing.get("total")
     )
-    # Multi-service booking: one line per service, but only when the per-service
-    # prices reconcile with the booking's arrangement price (otherwise a single line).
+    # Multi-service booking: one line per service, using original_base_price when discounted
+    # so proportional discount is applied cleanly across all lines.
     svc_entries = [
         e for e in (data.get("services") or []) if isinstance(e, dict)
     ]
     per_service_lines: list[dict[str, Any]] = []
     if len(svc_entries) > 1:
-        entry_prices = [_d(e.get("base_price")) for e in svc_entries]
-        if sum(entry_prices, _ZERO) > _ZERO and abs(sum(entry_prices, _ZERO) - arrangement_price) <= Decimal("0.001"):
+        entry_prices = [
+            _d(e.get("original_base_price") if e.get("original_base_price") is not None else e.get("base_price"))
+            for e in svc_entries
+        ]
+        if sum(entry_prices, _ZERO) > _ZERO and abs(sum(entry_prices, _ZERO) - arrangement_price) <= Decimal("0.010"):
             for e, price in zip(svc_entries, entry_prices):
                 per_service_lines.append({
                     "account_id": revenue_acct,
@@ -191,23 +194,40 @@ def build_booking_invoice_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
 
     target_total = _d(data.get("total_amount") or pricing.get("total"))
     discount = _d(data.get("discount") or pricing.get("discount"))
+    currency = str(data.get("currency") or pricing.get("currency") or "KWD")
 
-    # Net discount deduction: In ushanr, lines cannot have negative amounts, and discount
-    # field is a percentage (0..100). To ensure sum of line subtotals equals net total_amount,
-    # apply the discount directly against the line unit prices.
+    # Proportional discount allocation across all positive invoice lines so
+    # every service/addon/extra line reflects its exact proportional share.
     if discount > _ZERO and lines:
-        rem_discount = discount
-        for line in lines:
-            line_price = _d(line.get("unit_price"))
-            if line_price > _ZERO and rem_discount > _ZERO:
-                deduction = min(line_price, rem_discount)
-                line["unit_price"] = str((line_price - deduction).quantize(Decimal("0.001")))
-                rem_discount -= deduction
-                if rem_discount <= _ZERO:
-                    break
+        orig_amounts = [_d(l.get("unit_price")) * _d(l.get("quantity", "1")) for l in lines]
+        orig_sum = sum(orig_amounts, _ZERO)
+        if orig_sum > _ZERO:
+            pct = (discount * Decimal("100") / orig_sum).quantize(Decimal("0.01"))
+            pct_net_sum = sum(
+                (a * (Decimal("1") - pct / Decimal("100"))).quantize(_PREC)
+                for a in orig_amounts
+            )
+            if target_total > _ZERO and abs(pct_net_sum - target_total) <= Decimal("0.001"):
+                for line in lines:
+                    line["discount"] = str(pct)
+            else:
+                # Exact proportional allocation with 0.001 KWD reconciliation on largest line
+                shares = [min(a, (a * discount / orig_sum).quantize(_PREC)) for a in orig_amounts]
+                diff = discount - sum(shares, _ZERO)
+                if diff != _ZERO:
+                    pos_idx = [i for i, a in enumerate(orig_amounts) if a > _ZERO]
+                    if pos_idx:
+                        largest = max(pos_idx, key=lambda i: orig_amounts[i])
+                        shares[largest] = (shares[largest] + diff).quantize(_PREC)
+                for line, orig_a, share in zip(lines, orig_amounts, shares):
+                    net_a = max(_ZERO, (orig_a - share).quantize(_PREC))
+                    line["unit_price"] = str(net_a)
+                    line["discount"] = "0"
+                    if share > _ZERO:
+                        line["name"] = f"{line['name']} (Orig: {orig_a:.3f}, Disc: -{share:.3f} {currency})"
 
     # If target_total is positive, reconcile any fractional rounding difference (e.g. 0.001 KWD)
-    if target_total > _ZERO and lines:
+    if target_total > _ZERO and lines and not any(_d(l.get("discount")) > _ZERO for l in lines):
         current_sum = sum(_d(l.get("unit_price")) * _d(l.get("quantity", "1")) for l in lines)
         diff = target_total - current_sum
         if abs(diff) <= Decimal("0.010") and diff != _ZERO:
@@ -335,7 +355,9 @@ def build_gift_purchase_invoice_lines(data: dict[str, Any]) -> list[dict[str, An
 
 def build_voucher_invoice_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
     """
-    Build invoice lines from a voucher.active event (classic single GiftVoucher).
+    Build invoice lines from a voucher.active event (classic GiftVoucher).
+    Builds per-service/addon lines with proportional discount when available,
+    falling back to a single voucher line with full subtotal/discount record.
     """
     settings = get_settings()
     revenue_acct = settings.USHANR_REVENUE_ACCOUNT_ID
@@ -347,11 +369,103 @@ def build_voucher_invoice_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
         or "Gift Voucher"
     )
     total = _d(data.get("total_amount"))
+    discount = _d(data.get("discount"))
+    subtotal = (total + discount).quantize(_PREC)
+    currency = str(data.get("currency") or "KWD")
     voucher_number = str(data.get("voucher_number") or "")
+
+    svc_entries = [e for e in (data.get("services") or []) if isinstance(e, dict)]
+    raw_lines: list[dict[str, Any]] = []
+    for e in svc_entries:
+        sd = e.get("service_data") or {}
+        sname = str(sd.get("name") or e.get("service_name") or e.get("name") or "Service")
+        orig_p = _d(
+            e.get("original_base_price")
+            if e.get("original_base_price") is not None
+            else (e.get("base_price") or e.get("price") or sd.get("base_price") or sd.get("price"))
+        )
+        if orig_p > _ZERO:
+            raw_lines.append({
+                "account_id": revenue_acct,
+                "name": f"Gift Voucher — {sname}",
+                "orig_price": orig_p,
+            })
+        for a in (e.get("addons") or []):
+            if not isinstance(a, dict):
+                continue
+            orig_a = _d(a.get("original_price") if a.get("original_price") is not None else a.get("price"))
+            if orig_a > _ZERO:
+                raw_lines.append({
+                    "account_id": revenue_acct,
+                    "name": f"Gift Voucher Add-on — {a.get('name') or 'Add-on'}",
+                    "orig_price": orig_a,
+                })
+
+    if raw_lines and abs(sum((l["orig_price"] for l in raw_lines), _ZERO) - subtotal) <= Decimal("0.010"):
+        lines: list[dict[str, Any]] = []
+        if discount > _ZERO and subtotal > _ZERO:
+            orig_amounts = [l["orig_price"] for l in raw_lines]
+            pct = (discount * Decimal("100") / subtotal).quantize(Decimal("0.01"))
+            pct_sum = sum((a * (Decimal("1") - pct / Decimal("100"))).quantize(_PREC) for a in orig_amounts)
+            if abs(pct_sum - total) <= Decimal("0.001"):
+                for l in raw_lines:
+                    lines.append({
+                        "account_id": l["account_id"],
+                        "name": l["name"],
+                        "quantity": "1",
+                        "unit_price": str(l["orig_price"]),
+                        "discount": str(pct),
+                    })
+            else:
+                orig_sum = sum(orig_amounts, _ZERO)
+                shares = [min(a, (a * discount / orig_sum).quantize(_PREC)) for a in orig_amounts]
+                diff = discount - sum(shares, _ZERO)
+                if diff != _ZERO:
+                    largest = max(range(len(orig_amounts)), key=lambda i: orig_amounts[i])
+                    shares[largest] = (shares[largest] + diff).quantize(_PREC)
+                for l, orig_a, share in zip(raw_lines, orig_amounts, shares):
+                    net_a = max(_ZERO, (orig_a - share).quantize(_PREC))
+                    lines.append({
+                        "account_id": l["account_id"],
+                        "name": f"{l['name']} (Orig: {orig_a:.3f}, Disc: -{share:.3f} {currency})",
+                        "quantity": "1",
+                        "unit_price": str(net_a),
+                        "discount": "0",
+                    })
+        else:
+            for l in raw_lines:
+                lines.append({
+                    "account_id": l["account_id"],
+                    "name": l["name"],
+                    "quantity": "1",
+                    "unit_price": str(l["orig_price"]),
+                    "discount": "0",
+                })
+        return lines
+
+    # Single-line fallback
+    base_name = f"Gift Voucher — {service_name}{f' ({voucher_number})' if voucher_number else ''}"
+    if discount > _ZERO and subtotal > _ZERO:
+        pct = (discount * Decimal("100") / subtotal).quantize(Decimal("0.01"))
+        if abs((subtotal * (Decimal("1") - pct / Decimal("100"))).quantize(_PREC) - total) <= Decimal("0.001"):
+            return [{
+                "account_id": revenue_acct,
+                "name": base_name,
+                "quantity": "1",
+                "unit_price": str(subtotal),
+                "discount": str(pct),
+            }]
+        return [{
+            "account_id": revenue_acct,
+            "name": f"{base_name} (Orig: {subtotal:.3f}, Disc: -{discount:.3f} {currency})",
+            "quantity": "1",
+            "unit_price": str(total),
+            "discount": "0",
+        }]
 
     return [{
         "account_id": revenue_acct,
-        "name": f"Gift Voucher — {service_name}{f' ({voucher_number})' if voucher_number else ''}",
+        "name": base_name,
         "quantity": "1",
         "unit_price": str(total),
     }]
