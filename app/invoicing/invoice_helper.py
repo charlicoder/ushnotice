@@ -211,14 +211,22 @@ def build_booking_invoice_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
                 for line in lines:
                     line["discount"] = str(pct)
             else:
-                # Exact proportional allocation with 0.001 KWD reconciliation on largest line
-                shares = [min(a, (a * discount / orig_sum).quantize(_PREC)) for a in orig_amounts]
-                diff = discount - sum(shares, _ZERO)
+                # Round-figure proportional allocation with remainder adjusted on the first positive line
+                from decimal import ROUND_HALF_UP
+                shares = [
+                    min(a, max(_ZERO, (a * discount / orig_sum).quantize(Decimal("1"), rounding=ROUND_HALF_UP).quantize(_PREC)))
+                    for a in orig_amounts
+                ]
+                diff = (discount - sum(shares, _ZERO)).quantize(_PREC, rounding=ROUND_HALF_UP)
                 if diff != _ZERO:
-                    pos_idx = [i for i, a in enumerate(orig_amounts) if a > _ZERO]
-                    if pos_idx:
-                        largest = max(pos_idx, key=lambda i: orig_amounts[i])
-                        shares[largest] = (shares[largest] + diff).quantize(_PREC)
+                    for i, a in enumerate(orig_amounts):
+                        if a <= _ZERO or diff == _ZERO:
+                            continue
+                        proposed = (shares[i] + diff).quantize(_PREC, rounding=ROUND_HALF_UP)
+                        clamped = min(a, max(_ZERO, proposed))
+                        applied = (clamped - shares[i]).quantize(_PREC, rounding=ROUND_HALF_UP)
+                        shares[i] = clamped
+                        diff = (diff - applied).quantize(_PREC, rounding=ROUND_HALF_UP)
                 for line, orig_a, share in zip(lines, orig_amounts, shares):
                     net_a = max(_ZERO, (orig_a - share).quantize(_PREC))
                     line["unit_price"] = str(net_a)
