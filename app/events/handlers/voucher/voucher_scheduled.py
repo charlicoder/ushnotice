@@ -38,18 +38,16 @@ KUWAIT_TZ = ZoneInfo("Asia/Kuwait")
 
 
 def _fmt_scheduled_datetime_ar(dt_str: str | None) -> str:
-    """Format scheduled delivery datetime into Arabic-friendly string."""
+    """Format scheduled delivery datetime into Arabic-friendly Kuwait time string."""
     if not dt_str:
         return ""
     try:
         s = dt_str.strip()
         if s.endswith("Z"):
-            s = s[:-1]
+            s = s[:-1] + "+00:00"
         dt = datetime.fromisoformat(s)
         if dt.tzinfo is None:
             dt_kuwait = dt.replace(tzinfo=KUWAIT_TZ)
-        elif dt.tzinfo == timezone.utc or str(dt.tzinfo) == "UTC":
-            dt_kuwait = dt.replace(tzinfo=None).replace(tzinfo=KUWAIT_TZ)
         else:
             dt_kuwait = dt.astimezone(KUWAIT_TZ)
         return dt_kuwait.strftime("%Y-%m-%d %I:%M %p")

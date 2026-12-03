@@ -138,5 +138,6 @@ async def handle_webhook_notification(
     # 3. Process event statuses and messages
     service = WhatsAppWebhookService(db)
     result = await service.process_payload(payload)
+    await db.commit()
 
     return result

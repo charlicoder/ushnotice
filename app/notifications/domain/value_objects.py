@@ -136,3 +136,4 @@ class NotificationRequest:
     wa_template_name: str | None = None
     wa_template_language: str | None = None
     wa_template_components: list | None = None
+    force_channel: bool = False

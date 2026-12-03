@@ -22,7 +22,7 @@ from app.notifications.domain.enums import (
     NotificationStatus,
 )
 from app.notifications.domain.models import Notification
-from app.notifications.domain.value_objects import DeliveryResult, NotificationRequest
+from app.notifications.domain.value_objects import DeliveryResult, NotificationRequest, Recipient
 from app.providers.factory import (
     get_email_provider,
     get_sms_provider,
@@ -108,6 +108,77 @@ class NotificationService:
     async def _release(cls, key: str) -> None:
         cls._claims.pop(key, None)
 
+    @staticmethod
+    def _apply_channel_override(req: NotificationRequest) -> NotificationRequest:
+        """Apply global ``NOTIFICATION_CHANNEL`` env override for mobile channels.
+
+        - ``sms``      -> routes all SMS/WhatsApp notifications through SMS
+        - ``whatsapp`` -> routes all SMS/WhatsApp notifications through WhatsApp
+        - ``auto``     -> preserves the handler's chosen channel
+        Email notifications and requests with ``force_channel=True`` are untouched.
+        """
+        if req.force_channel or req.recipient.channel == NotificationChannel.EMAIL:
+            return req
+
+        mode = (get_settings().NOTIFICATION_CHANNEL or "auto").strip().lower()
+        if mode == "sms" and req.recipient.channel == NotificationChannel.WHATSAPP:
+            logger.info(
+                "notification_channel_overridden",
+                from_channel="whatsapp",
+                to_channel="sms",
+                template=req.template_name,
+                recipient=req.recipient.masked_address,
+            )
+            return NotificationRequest(
+                event_id=req.event_id,
+                recipient=Recipient(
+                    channel=NotificationChannel.SMS,
+                    address=req.recipient.address,
+                    name=req.recipient.name,
+                    language=req.recipient.language,
+                ),
+                template_name=req.template_name,
+                template_context=req.template_context,
+                subject=req.subject,
+                customer_id=req.customer_id,
+                booking_id=req.booking_id,
+                correlation_id=req.correlation_id,
+                wa_template_name=None,
+                wa_template_language=None,
+                wa_template_components=None,
+                force_channel=req.force_channel,
+            )
+
+        if mode == "whatsapp" and req.recipient.channel == NotificationChannel.SMS:
+            logger.info(
+                "notification_channel_overridden",
+                from_channel="sms",
+                to_channel="whatsapp",
+                template=req.template_name,
+                recipient=req.recipient.masked_address,
+            )
+            return NotificationRequest(
+                event_id=req.event_id,
+                recipient=Recipient(
+                    channel=NotificationChannel.WHATSAPP,
+                    address=req.recipient.address,
+                    name=req.recipient.name,
+                    language=req.recipient.language,
+                ),
+                template_name=req.template_name,
+                template_context=req.template_context,
+                subject=req.subject,
+                customer_id=req.customer_id,
+                booking_id=req.booking_id,
+                correlation_id=req.correlation_id,
+                wa_template_name=req.wa_template_name,
+                wa_template_language=req.wa_template_language,
+                wa_template_components=req.wa_template_components,
+                force_channel=req.force_channel,
+            )
+
+        return req
+
     async def send(self, req: NotificationRequest) -> Notification:
         """Send a notification at most once per (template, channel, recipient, scope).
 
@@ -133,6 +204,8 @@ class NotificationService:
                     template_name=req.template_name,
                     status=NotificationStatus.CANCELLED.value,
                 )
+
+        req = self._apply_channel_override(req)
 
         key = self._dedup_key(req)
         claimed = await self._claim(key, req)
@@ -305,7 +378,15 @@ class NotificationService:
 
             # Record Attempt Outcome
             if result.success:
-                raw_resp = result.raw_response if isinstance(result.raw_response, dict) else {"raw": result.raw_response}
+                raw_resp = (
+                    dict(result.raw_response)
+                    if isinstance(result.raw_response, dict)
+                    else {"raw": result.raw_response}
+                )
+                # Persist rendered body on WhatsApp attempts so async Meta 'failed'
+                # webhooks can trigger an SMS fallback with the exact message text.
+                if channel == NotificationChannel.WHATSAPP and rendered_body:
+                    raw_resp["_fallback_sms_body"] = rendered_body
                 await self._ctx.attempt_repo.mark_success(
                     attempt,
                     provider_message_id=result.provider_message_id,

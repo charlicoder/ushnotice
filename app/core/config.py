@@ -190,10 +190,27 @@ class Settings(BaseSettings):
     EMAIL_PROVIDER: Literal["smtp", "gmail", "stub"] = "smtp"
 
     # ── Notification behaviour ────────────────────────────────────────────────
+    NOTIFICATION_CHANNEL: Literal["auto", "sms", "whatsapp"] = Field(
+        default="auto",
+        description=(
+            "Global mobile notification channel override. "
+            "'sms' routes all SMS/WhatsApp notifications through SMS; "
+            "'whatsapp' routes all SMS/WhatsApp notifications through WhatsApp; "
+            "'auto' uses each handler's configured channel."
+        ),
+    )
     DEFAULT_LANGUAGE: Literal["en", "ar"] = "ar"
     NOTIFICATION_MAX_RETRIES: int = 3
     NOTIFICATION_RETRY_BASE_DELAY: float = 2.0  # seconds (exponential base)
     NOTIFICATION_RETRY_MAX_DELAY: float = 60.0
+
+    @field_validator("NOTIFICATION_CHANNEL", mode="before")
+    @classmethod
+    def normalise_notification_channel(cls, v: object) -> str:
+        if v is None:
+            return "auto"
+        cleaned = str(v).split("#")[0].strip().lower()
+        return cleaned or "auto"
 
     # ─── Validators ──────────────────────────────────────────────────────────
 
