@@ -167,6 +167,9 @@ class UshanrClient:
         amount_paid: Decimal | float | None = None,
         payment_id: str | None = None,
         payment_reference: str | None = None,
+        account_code: str | None = None,
+        invoice_role: str | None = None,
+        parent_booking_id: str | None = None,
     ) -> dict[str, Any]:
         """
         Create and auto-post an invoice in ushanr from a source document.
@@ -218,7 +221,57 @@ class UshanrClient:
             body["payment_id"] = str(payment_id)
         if payment_reference:
             body["payment_reference"] = str(payment_reference)
+        if account_code:
+            body["account_code"] = str(account_code)
+        if invoice_role:
+            body["invoice_role"] = str(invoice_role)
+        if parent_booking_id:
+            body["parent_booking_id"] = str(parent_booking_id)
         return await self._post("/api/v1/internal/invoices/from-source/", body)
+
+    async def settle_booking_from_voucher(
+        self,
+        *,
+        company_id: str,
+        partner_id: str,
+        journal_id: str,
+        invoice_date: date | str,
+        booking_id: str,
+        booking_number: str,
+        voucher_id: str,
+        voucher_number: str | None = None,
+        currency_code: str = "KWD",
+        settlement_amount: Decimal | float | None = None,
+        notes: str | None = None,
+        lines: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Idempotently create a booking redemption invoice & settle it against the voucher invoice."""
+        inv_date_str = invoice_date.isoformat() if isinstance(invoice_date, date) else str(invoice_date)
+        body: dict[str, Any] = {
+            "company_id": company_id,
+            "partner_id": partner_id,
+            "journal_id": journal_id,
+            "invoice_date": inv_date_str,
+            "booking_id": str(booking_id),
+            "booking_number": str(booking_number or ""),
+            "voucher_id": str(voucher_id),
+            "voucher_number": voucher_number,
+            "currency_code": currency_code,
+            "notes": notes,
+            "lines": [
+                {
+                    "account_id": str(ln["account_id"]) if ln.get("account_id") else None,
+                    "name": str(ln.get("name") or "Service"),
+                    "quantity": str(ln.get("quantity", "1")),
+                    "unit_price": str(ln.get("unit_price", "0")),
+                    "discount": str(ln.get("discount", "0")),
+                }
+                for ln in lines
+            ],
+        }
+        if settlement_amount is not None:
+            body["settlement_amount"] = float(settlement_amount)
+        return await self._post("/api/v1/internal/invoices/settle-from-voucher/", body)
 
     async def mark_invoice_paid(
         self,

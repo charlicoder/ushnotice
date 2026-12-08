@@ -123,20 +123,70 @@ async def trigger_booking_invoice(
         )
         return
 
-    # Skip invoice generation for gift voucher redemptions (voucher was already invoiced at purchase)
+    # Gift voucher redemptions: idempotently settle a Booking Redemption Invoice
+    # against the parent Gift Voucher Invoice (IFRS 15: Dr 230000 Liability / Cr 120000 AR).
+    # If ushbooknpay already settled it synchronously, ushanr returns the existing settlement.
     p_type = str(data.get("payment_type") or "").strip().lower()
     v_id = str(data.get("voucher_id") or (data.get("voucher_data") or {}).get("id") or "").strip()
     p_method = str(data.get("payment_method") or "").strip().lower()
     if p_type == "gift_voucher" or (v_id and v_id.lower() != "none") or p_method in ("voucher", "gift_voucher"):
-        logger.info(
-            "booking_invoice_skipped_gift_voucher_redemption",
-            booking_id=booking_id,
-            voucher_id=v_id,
-            payment_type=p_type,
-            payment_method=p_method,
-            correlation_id=correlation_id,
-            message="Skipping invoice creation for gift voucher redemption; voucher was already invoiced at purchase time.",
-        )
+        if v_id and v_id.lower() != "none":
+            company_id_v, journal_id_v, _ = _get_ids()
+            cust_data_v: dict = data.get("customer_data") or {}
+            cust_id_v = str(data.get("customer_id") or "")
+            cust_name_v = data.get("customer_name") or cust_data_v.get("name") or ""
+            cust_phone_v = (
+                data.get("customer_phone")
+                or cust_data_v.get("phone")
+                or cust_data_v.get("phone_number")
+                or ""
+            )
+            cust_email_v = data.get("customer_email") or cust_data_v.get("email") or ""
+            bk_num_v = str(data.get("booking_number") or "")
+            v_num_v = str(data.get("voucher_number") or (data.get("voucher_data") or {}).get("voucher_number") or "") or None
+            v_lines = build_booking_invoice_lines(data)
+            v_client = UshanrClient()
+            try:
+                partner_id_v = await v_client.ensure_partner(
+                    company_id=company_id_v,
+                    external_id=cust_id_v or booking_id,
+                    name=cust_name_v,
+                    phone=cust_phone_v,
+                    email=cust_email_v,
+                )
+                stl_res = await v_client.settle_booking_from_voucher(
+                    company_id=company_id_v,
+                    partner_id=partner_id_v,
+                    journal_id=journal_id_v,
+                    invoice_date=local_today().isoformat(),
+                    booking_id=booking_id,
+                    booking_number=bk_num_v,
+                    voucher_id=v_id,
+                    voucher_number=v_num_v,
+                    currency_code=str(data.get("currency") or "KWD"),
+                    settlement_amount=Decimal(str(data.get("total_amount") or 0)) if data.get("total_amount") else None,
+                    notes=f"Booking {bk_num_v or booking_id} — Settled from Gift Voucher {v_num_v or v_id}",
+                    lines=v_lines,
+                )
+                logger.info(
+                    "booking_voucher_settlement_synced",
+                    booking_id=booking_id,
+                    voucher_id=v_id,
+                    booking_invoice_name=stl_res.get("booking_invoice_name"),
+                    voucher_settlement_status=stl_res.get("voucher_settlement_status"),
+                    already_settled=stl_res.get("already_settled"),
+                    correlation_id=correlation_id,
+                )
+            except Exception as stl_exc:
+                logger.warning(
+                    "booking_voucher_settlement_fallback_failed",
+                    booking_id=booking_id,
+                    voucher_id=v_id,
+                    error=str(stl_exc),
+                    correlation_id=correlation_id,
+                )
+            finally:
+                await v_client.aclose()
         return
 
     # Skip invoice generation for course redemptions (course invoiced at subscription activation)
@@ -386,6 +436,8 @@ async def trigger_gift_purchase_invoice(
             payment_status="paid",
             amount_paid=tot_amount,
             payment_id=str(data.get("payment_id") or ""),
+            account_code="230000",
+            invoice_role="gift_voucher",
         )
         await _link_invoice_to_payments("gift_voucher_purchase", purchase_id, result)
         logger.info(
@@ -471,6 +523,8 @@ async def trigger_voucher_invoice(
             payment_status="paid",
             amount_paid=tot_amount,
             payment_id=str(data.get("payment_id") or ""),
+            account_code="230000",
+            invoice_role="gift_voucher",
         )
         await _link_invoice_to_payments("gift_voucher", voucher_id, result, correlation_id=correlation_id)
         logger.info(

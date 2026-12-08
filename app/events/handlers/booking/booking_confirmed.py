@@ -1243,19 +1243,13 @@ class BookingConfirmedHandler:
             or bool(data.get("voucher_id"))
             or str(data.get("payment_method") or "").strip().lower() in ("voucher", "gift_voucher")
         )
-        if booking_id and is_paid and not is_voucher_redemption and not _is_course_redemption and not _is_loyalty:
+        if booking_id and is_paid and not _is_course_redemption and not _is_loyalty:
             await trigger_booking_invoice(data, correlation_id=correlation_id)
         elif _is_loyalty:
             logger.info(
                 "booking_invoice_skipped_loyalty",
                 booking_id=booking_id,
                 message="Invoice creation skipped because booking is redeemed via loyalty points.",
-            )
-        elif is_voucher_redemption:
-            logger.info(
-                "booking_invoice_skipped_gift_voucher",
-                booking_id=booking_id,
-                message="Invoice creation skipped because booking is redeemed via gift voucher (already invoiced at purchase).",
             )
         elif _is_course_redemption:
             logger.info(
