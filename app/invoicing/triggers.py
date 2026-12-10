@@ -48,6 +48,38 @@ def _invoicing_enabled() -> bool:
     return bool(company_id and journal_id and revenue_acct)
 
 
+def is_split_payment_data(data: dict[str, Any]) -> bool:
+    """Return True when the event payload represents a split-paid booking or voucher.
+
+    Each split payment leg already has its own dedicated invoice in ushanr and its
+    own payment record in ushbooknpay, so ushnotice must NOT create an extra
+    full-amount invoice or overwrite the split payment rows' invoice numbers.
+    """
+    if not isinstance(data, dict):
+        return False
+    if data.get("is_split_payment") is True:
+        return True
+    pdata = data.get("payment_data")
+    if isinstance(pdata, dict):
+        if pdata.get("is_split_payment") is True:
+            return True
+        if isinstance(pdata.get("split_payments"), list) and len(pdata["split_payments"]) > 0:
+            return True
+        if isinstance(pdata.get("invoices"), list) and any(
+            isinstance(inv, dict)
+            and (inv.get("invoice_role") == "split_payment" or inv.get("split_leg") is not None)
+            for inv in pdata["invoices"]
+        ):
+            return True
+    if isinstance(data.get("invoices"), list) and any(
+        isinstance(inv, dict)
+        and (inv.get("invoice_role") == "split_payment" or inv.get("split_leg") is not None)
+        for inv in data["invoices"]
+    ):
+        return True
+    return False
+
+
 async def _link_invoice_to_payments(
     source_type: str, source_id: str, result: dict[str, Any], correlation_id: str | None = None
 ) -> None:
@@ -102,6 +134,15 @@ async def trigger_booking_invoice(
 
     booking_id = str(data.get("booking_id") or "")
     if not booking_id:
+        return
+
+    if is_split_payment_data(data):
+        logger.info(
+            "booking_invoice_skipped_split_payment",
+            booking_id=booking_id,
+            correlation_id=correlation_id,
+            message="Skipping full booking invoice because split-payment leg invoices are already managed individually.",
+        )
         return
 
     # Never create an invoice for a booking with pending payment status
@@ -473,6 +514,15 @@ async def trigger_voucher_invoice(
 
     voucher_id = str(data.get("id") or data.get("voucher_id") or "")
     if not voucher_id:
+        return None
+
+    if is_split_payment_data(data):
+        logger.info(
+            "voucher_invoice_skipped_split_payment",
+            voucher_id=voucher_id,
+            correlation_id=correlation_id,
+            message="Skipping full voucher invoice because split-payment leg invoices are already managed individually.",
+        )
         return None
 
     company_id, journal_id, _ = _get_ids()

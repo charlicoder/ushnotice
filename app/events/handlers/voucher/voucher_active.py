@@ -22,7 +22,7 @@ from app.core.logging import get_logger
 from app.events.handlers.base import EventHandler, HandlerContext
 from app.events.schemas.envelope import EventEnvelope
 from app.integrations.ushbooknpay_client import UshBookNPayClient
-from app.invoicing.triggers import trigger_voucher_invoice
+from app.invoicing.triggers import is_split_payment_data, trigger_voucher_invoice
 from app.notifications.application.channel_resolver import ChannelResolver
 from app.notifications.application.notification_service import NotificationService
 from app.notifications.domain.enums import NotificationChannel, NotificationStatus
@@ -413,29 +413,40 @@ class VoucherActiveHandler:
         voucher_id = str(data.get("id") or "")
         vctx = _build_voucher_context(data)
 
-        # ── 1. Create invoice in ushanr FIRST ────────────────────────────────
-        invoice_result: dict[str, Any] | None = None
-        if voucher_id:
-            try:
-                invoice_result = await trigger_voucher_invoice(
-                    data, correlation_id=correlation_id
-                )
-            except Exception as inv_err:
-                logger.warning(
-                    "voucher_active_invoice_trigger_failed",
-                    voucher_id=voucher_id,
-                    error=str(inv_err),
-                    correlation_id=correlation_id,
-                )
+        # ── 1 & 2. Accounting invoice + payment record ───────────────────────
+        # Split-paid vouchers already have dedicated per-leg invoices in ushanr
+        # and per-leg payment rows in ushbooknpay — skip creating a 3rd full
+        # invoice or overwriting the split payment records.
+        if is_split_payment_data(data):
+            logger.info(
+                "voucher_active_skip_full_invoice_and_payment_for_split",
+                voucher_id=voucher_id,
+                correlation_id=correlation_id,
+            )
+        else:
+            # ── 1. Create invoice in ushanr FIRST ────────────────────────────
+            invoice_result: dict[str, Any] | None = None
+            if voucher_id:
+                try:
+                    invoice_result = await trigger_voucher_invoice(
+                        data, correlation_id=correlation_id
+                    )
+                except Exception as inv_err:
+                    logger.warning(
+                        "voucher_active_invoice_trigger_failed",
+                        voucher_id=voucher_id,
+                        error=str(inv_err),
+                        correlation_id=correlation_id,
+                    )
 
-        # ── 2. Create payment record in ushbooknpay against that invoice ──────
-        await self._create_payment_record(
-            data=data,
-            voucher_id=voucher_id,
-            vctx=vctx,
-            correlation_id=correlation_id,
-            invoice_result=invoice_result,
-        )
+            # ── 2. Create payment record in ushbooknpay against that invoice ─
+            await self._create_payment_record(
+                data=data,
+                voucher_id=voucher_id,
+                vctx=vctx,
+                correlation_id=correlation_id,
+                invoice_result=invoice_result,
+            )
 
         # ── Payment gate: notify ONLY when the voucher is ACTIVE (payment successful) ──
         _voucher_status = str(data.get("status") or "").strip().lower()

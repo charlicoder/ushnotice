@@ -26,7 +26,7 @@ from app.events.handlers.voucher.voucher_active import (
 )
 from app.events.schemas.envelope import EventEnvelope
 from app.integrations.ushbooknpay_client import UshBookNPayClient
-from app.invoicing.triggers import trigger_voucher_invoice
+from app.invoicing.triggers import is_split_payment_data, trigger_voucher_invoice
 from app.notifications.application.channel_resolver import ChannelResolver
 from app.notifications.application.notification_service import NotificationService
 from app.notifications.domain.enums import NotificationStatus
@@ -92,132 +92,142 @@ class VoucherScheduledHandler(EventHandler):
         vctx = _build_voucher_context(data)
         vctx["scheduled_delivery_at"] = scheduled_at_raw
 
-        # ── 1. Accounting invoice ─────────────────────────────────────────────
-        invoice_result: dict[str, Any] | None = None
-        try:
-            invoice_result = await trigger_voucher_invoice(
-                data=data,
-                correlation_id=correlation_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "voucher_scheduled_invoice_trigger_failed",
+        # ── 1 & 2. Accounting invoice + payment record ───────────────────────
+        # Split-paid vouchers already have dedicated per-leg invoices in ushanr
+        # and per-leg payment rows in ushbooknpay.
+        if is_split_payment_data(data):
+            logger.info(
+                "voucher_scheduled_skip_full_invoice_and_payment_for_split",
                 voucher_id=voucher_id,
-                error=str(exc),
-            )
-
-        # ── 2. Create payment record in ushbooknpay ───────────────────────────
-        try:
-            client = UshBookNPayClient()
-            payment_data: dict = data.get("payment_data") or {}
-            sender_details: dict = data.get("sender_details") or data.get("sender_data") or {}
-            sender_id = str(data.get("sender_id") or "")
-            resolved_customer_id = (
-                str(data.get("customer_id") or "")
-                or sender_id
-                or str(data.get("recipient_id") or "")
-                or voucher_id
-            )
-            payment_id = str(data.get("payment_id") or payment_data.get("invoiceId") or payment_data.get("invoice_id") or "")
-            invoice_number = (
-                (invoice_result.get("invoice_name") if invoice_result else None)
-                or data.get("invoice_number")
-                or payment_data.get("invoice_number")
-                or None
-            )
-
-            addons = data.get("addons") or []
-            addons_price_total = 0.0
-            for addon in addons:
-                try:
-                    addons_price_total += float(addon.get("price") or 0)
-                except Exception:
-                    pass
-
-            extra_time = int(data.get("extra_time") or 0)
-            price_for_extra_time = float(data.get("price_for_extra_time") or 0.0)
-
-            # Normalise payment_gateway
-            _gw_raw = str(payment_data.get("paymentGateway") or payment_data.get("PaymentGateway") or "").upper()
-            if "KNET" in _gw_raw or "K-NET" in _gw_raw:
-                normalised_gw = "KNET"
-            elif "TAP" in _gw_raw:
-                normalised_gw = "TAP"
-            elif _gw_raw:
-                normalised_gw = "Other"
-            else:
-                normalised_gw = None
-
-            payload = {
-                # ── Required fields ────────────────────────────────────────
-                "customer_id": resolved_customer_id,
-                "total_amount": str(vctx.get("total_amount") or "0"),
-                "total_duration": int(vctx.get("total_duration") or 0),
-                "currency": vctx.get("currency") or "KWD",
-                # ── Associations ───────────────────────────────────────────
-                "voucher_id": voucher_id,
-                "voucher_number": voucher_number or None,
-                "booking_id": None,
-                # ── Status & classification ────────────────────────────────
-                "status": "success",
-                "payment_for": "gift_voucher",
-                "payment_provider": str(
-                    data.get("payment_provider")
-                    or (
-                        "MyFatoorah"
-                        if str(data.get("payment_through") or "ushspa").strip().lower()
-                        in ("ushspa", "ushweb", "app", "web", "mobile")
-                        else ""
-                    )
-                ) or None,
-                "payment_through": str(data.get("payment_through") or "ushspa"),
-                "payment_gateway": normalised_gw,
-                "payment_method": str(
-                    payment_data.get("paymentMethod")
-                    or payment_data.get("PaymentMethod")
-                    or "card"
-                ),
-                "payment_id": payment_id,
-                "invoice_number": invoice_number,
-                "invoice_value": str(vctx["total_amount"]),
-                "service_id": str(data.get("service_id") or "") or None,
-                "service_data": data.get("service_data") or None,
-                "branch_id": str(data.get("branch_id") or "") or None,
-                "branch_data": data.get("branch_data") or None,
-                "addons": addons or None,
-                "addons_price": addons_price_total,
-                "extra_time": extra_time,
-                "price_for_extra_time": price_for_extra_time,
-                "recipient_id": str(data.get("recipient_id") or "") or None,
-                "recipient_phone": data.get("recipient_phone") or (data.get("recipient_data") or {}).get("phone_number") or None,
-                "recipient_data": data.get("recipient_data") or None,
-                "sender_id": sender_id or None,
-                "sender_data": sender_details or None,
-                "customer_data": {
-                    "name": sender_details.get("name") or "",
-                    "mobile": sender_details.get("phone_number") or sender_details.get("mobile") or "",
-                    "email": sender_details.get("email") or "",
-                },
-                "voucher_data": {
-                    "voucher_id": voucher_id,
-                    "voucher_number": voucher_number,
-                    "expire_date": vctx.get("expire_date_raw") or vctx.get("expire_date") or "",
-                    "total_amount": vctx["total_amount"],
-                    "scheduled_delivery_at": scheduled_at_raw,
-                    "delivery_mode": "scheduled",
-                },
-                "payment_data": payment_data,
-            }
-
-            await client._client.post(
-                "/api/v1/payments/",
-                json=payload,
                 correlation_id=correlation_id,
             )
-            await client.aclose()
-            logger.info("voucher_scheduled_payment_record_created", voucher_id=voucher_id)
-        except Exception as exc:
-            logger.warning("voucher_scheduled_payment_record_failed", voucher_id=voucher_id, error=str(exc))
+        else:
+            # ── 1. Accounting invoice ─────────────────────────────────────────
+            invoice_result: dict[str, Any] | None = None
+            try:
+                invoice_result = await trigger_voucher_invoice(
+                    data=data,
+                    correlation_id=correlation_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "voucher_scheduled_invoice_trigger_failed",
+                    voucher_id=voucher_id,
+                    error=str(exc),
+                )
+
+            # ── 2. Create payment record in ushbooknpay ───────────────────────
+            try:
+                client = UshBookNPayClient()
+                payment_data: dict = data.get("payment_data") or {}
+                sender_details: dict = data.get("sender_details") or data.get("sender_data") or {}
+                sender_id = str(data.get("sender_id") or "")
+                resolved_customer_id = (
+                    str(data.get("customer_id") or "")
+                    or sender_id
+                    or str(data.get("recipient_id") or "")
+                    or voucher_id
+                )
+                payment_id = str(data.get("payment_id") or payment_data.get("invoiceId") or payment_data.get("invoice_id") or "")
+                invoice_number = (
+                    (invoice_result.get("invoice_name") if invoice_result else None)
+                    or data.get("invoice_number")
+                    or payment_data.get("invoice_number")
+                    or None
+                )
+
+                addons = data.get("addons") or []
+                addons_price_total = 0.0
+                for addon in addons:
+                    try:
+                        addons_price_total += float(addon.get("price") or 0)
+                    except Exception:
+                        pass
+
+                extra_time = int(data.get("extra_time") or 0)
+                price_for_extra_time = float(data.get("price_for_extra_time") or 0.0)
+
+                # Normalise payment_gateway
+                _gw_raw = str(payment_data.get("paymentGateway") or payment_data.get("PaymentGateway") or "").upper()
+                if "KNET" in _gw_raw or "K-NET" in _gw_raw:
+                    normalised_gw = "KNET"
+                elif "TAP" in _gw_raw:
+                    normalised_gw = "TAP"
+                elif _gw_raw:
+                    normalised_gw = "Other"
+                else:
+                    normalised_gw = None
+
+                payload = {
+                    # ── Required fields ────────────────────────────────────────
+                    "customer_id": resolved_customer_id,
+                    "total_amount": str(vctx.get("total_amount") or "0"),
+                    "total_duration": int(vctx.get("total_duration") or 0),
+                    "currency": vctx.get("currency") or "KWD",
+                    # ── Associations ───────────────────────────────────────────
+                    "voucher_id": voucher_id,
+                    "voucher_number": voucher_number or None,
+                    "booking_id": None,
+                    # ── Status & classification ────────────────────────────────
+                    "status": "success",
+                    "payment_for": "gift_voucher",
+                    "payment_provider": str(
+                        data.get("payment_provider")
+                        or (
+                            "MyFatoorah"
+                            if str(data.get("payment_through") or "ushspa").strip().lower()
+                            in ("ushspa", "ushweb", "app", "web", "mobile")
+                            else ""
+                        )
+                    ) or None,
+                    "payment_through": str(data.get("payment_through") or "ushspa"),
+                    "payment_gateway": normalised_gw,
+                    "payment_method": str(
+                        payment_data.get("paymentMethod")
+                        or payment_data.get("PaymentMethod")
+                        or "card"
+                    ),
+                    "payment_id": payment_id,
+                    "invoice_number": invoice_number,
+                    "invoice_value": str(vctx["total_amount"]),
+                    "service_id": str(data.get("service_id") or "") or None,
+                    "service_data": data.get("service_data") or None,
+                    "branch_id": str(data.get("branch_id") or "") or None,
+                    "branch_data": data.get("branch_data") or None,
+                    "addons": addons or None,
+                    "addons_price": addons_price_total,
+                    "extra_time": extra_time,
+                    "price_for_extra_time": price_for_extra_time,
+                    "recipient_id": str(data.get("recipient_id") or "") or None,
+                    "recipient_phone": data.get("recipient_phone") or (data.get("recipient_data") or {}).get("phone_number") or None,
+                    "recipient_data": data.get("recipient_data") or None,
+                    "sender_id": sender_id or None,
+                    "sender_data": sender_details or None,
+                    "customer_data": {
+                        "name": sender_details.get("name") or "",
+                        "mobile": sender_details.get("phone_number") or sender_details.get("mobile") or "",
+                        "email": sender_details.get("email") or "",
+                    },
+                    "voucher_data": {
+                        "voucher_id": voucher_id,
+                        "voucher_number": voucher_number,
+                        "expire_date": vctx.get("expire_date_raw") or vctx.get("expire_date") or "",
+                        "total_amount": vctx["total_amount"],
+                        "scheduled_delivery_at": scheduled_at_raw,
+                        "delivery_mode": "scheduled",
+                    },
+                    "payment_data": payment_data,
+                }
+
+                await client._client.post(
+                    "/api/v1/payments/",
+                    json=payload,
+                    correlation_id=correlation_id,
+                )
+                await client.aclose()
+                logger.info("voucher_scheduled_payment_record_created", voucher_id=voucher_id)
+            except Exception as exc:
+                logger.warning("voucher_scheduled_payment_record_failed", voucher_id=voucher_id, error=str(exc))
 
         # ── 3. Notify SENDER (Arabic scheduled delivery confirmation) ─────────
         sender_details = data.get("sender_details") or data.get("sender_data") or {}
