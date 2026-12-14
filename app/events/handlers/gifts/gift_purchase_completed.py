@@ -15,7 +15,9 @@ from app.notifications.application.channel_resolver import ChannelResolver
 from app.notifications.application.notification_service import NotificationService
 from app.notifications.application.whatsapp_templates import (
     TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
+    TEMPLATE_VOUCHER_DELIVERED_SENDER,
     build_gift_voucher_notification_components,
+    build_voucher_delivered_sender_components,
 )
 from app.notifications.domain.value_objects import NotificationRequest
 
@@ -293,6 +295,9 @@ class GiftPurchaseCompletedHandler:
                     customer_id=None,
                     booking_id=gift_id or None,
                     correlation_id=correlation_id,
+                    wa_template_name=TEMPLATE_VOUCHER_DELIVERED_SENDER,
+                    wa_template_language="ar",
+                    wa_template_components=build_voucher_delivered_sender_components(safe_ctx),
                 )
                 await service.send(req)
                 logger.info("gift_purchase_sender_whatsapp_sent", gift_id=gift_id)

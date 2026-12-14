@@ -7,12 +7,14 @@ Use this document to create, track, and wire approved Meta WhatsApp templates in
 
 ---
 
-## 1. Already Approved & Wired in Code
+## 1. Configured & Wired in Code (WABA `2024200138540442`)
 
 | # | Meta Template Name | Meta Template ID | Event / Trigger | Handler File | Category | Language | Components & Parameters | Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `ush_gift_voucher_utility` | `3623386854487817` | `voucher.active`, `gift.purchase.completed` → **Recipient** | `app/events/handlers/voucher/voucher_active.py`, `app/events/handlers/gifts/gift_purchase_completed.py` | Utility | `ar` | **Header:** Image URL<br>**Body:** `{{1}}` recipient_name, `{{2}}` sender_name, `{{3}}` secret_code<br>**URL Button[0]:** `{{1}}` public_token (`https://ushwellness.com/gift/{{1}}`) | Approved & Wired |
-| 2 | `ush_gitf_booking_confirmation` | `29463619926566333` | `voucher.redeemed` → **Recipient** | `app/events/handlers/voucher/voucher_redeemed.py` | Utility | `ar` | **Body:** `{{1}}` recipient_name, `{{2}}` service_name, `{{3}}` appointment_date, `{{4}}` appointment_time, `{{5}}` booking_number | Approved & Wired |
+| 1 | `ush_gift_voucher_utility` | `4658484534469941` | `voucher.active`, `gift.purchase.completed` → **Recipient** | `app/events/handlers/voucher/voucher_active.py`, `app/events/handlers/gifts/gift_purchase_completed.py` | Marketing | `ar` | **Header:** Image URL<br>**Body:** `{{1}}` recipient_name, `{{2}}` sender_name, `{{3}}` secret_code<br>**URL Button[0]:** `{{1}}` public_token (`https://ushwellness.com/gift/{{1}}`) | Approved & Wired |
+| 2 | `ush_gitf_booking_confirmation` | `1158836900192226` | `voucher.redeemed` → **Recipient** | `app/events/handlers/voucher/voucher_redeemed.py` | Utility | `ar` | **Header:** Image URL<br>**Body:** `{{1}}` service_name, `{{2}}` appointment_date, `{{3}}` appointment_time, `{{4}}` booking_number<br>**Button:** Static App URL | Wired (Meta Pending) |
+| 3 | `ush_voucher_delivered_sender` | `1178227321332756` | `voucher.active`, `gift.purchase.completed` → **Sender** | `app/events/handlers/voucher/voucher_active.py`, `app/events/handlers/gifts/gift_purchase_completed.py` | Utility | `ar` | **Header:** Image URL<br>**Body:** `{{1}}` recipient_name, `{{2}}` service_name, `{{3}}` branch_name, `{{4}}` expire_date | Approved & Wired |
+| 4 | `ush_voucher_scheduled_sender` | `2083665885670374` | `voucher.scheduled` → **Sender** | `app/events/handlers/voucher/voucher_scheduled.py` | Utility | `ar` | **Header:** Image URL<br>**Body:** `{{1}}` sender_name, `{{2}}` recipient_name, `{{3}}` scheduled_datetime<br>**URL Button[0]:** `{{1}}` public_token (`https://ushwellness.com/gift/{{1}}`) | Wired (Meta Pending) |
 
 ---
 
@@ -22,10 +24,8 @@ Use this document to create, track, and wire approved Meta WhatsApp templates in
 
 | # | Suggested Meta Template Name | Event / Trigger | Handler File | Category | Language | Parameters Needed | Meta Template ID | Status |
 |---|---|---|---|---|---|---|---|---|
-| 3 | `ush_voucher_scheduled_sender` | `voucher.scheduled` → **Sender** (order scheduled confirmation) | `app/events/handlers/voucher/voucher_scheduled.py` | Utility | `ar` | `{{1}}` sender_name, `{{2}}` recipient_name, `{{3}}` scheduled_datetime | _TBD_ | Pending |
-| 4 | `ush_voucher_delivered_sender` | `voucher.active`, `gift.purchase.completed` → **Sender** (gift delivered & active) | `app/events/handlers/voucher/voucher_active.py`, `app/events/handlers/gifts/gift_purchase_completed.py` | Utility | `ar` / `en` | `{{1}}` sender_name, `{{2}}` recipient_name, `{{3}}` service_name, `{{4}}` branch_name, `{{5}}` expire_date | _TBD_ | Pending |
-| 5 | `ush_gift_claimed_sender` | `gift.claimed` → **Sender** (recipient opened/claimed gift) | `app/events/handlers/gifts/gift_claimed.py` | Utility | `ar` / `en` | `{{1}}` sender_name, `{{2}}` recipient_name, `{{3}}` voucher_number | _TBD_ | Pending |
-| 6 | `ush_gift_redeemed_sender` | `gift.redeemed` → **Sender** (recipient redeemed gift) | `app/events/handlers/gifts/gift_redeemed_purchase.py` | Utility | `ar` / `en` | `{{1}}` sender_name, `{{2}}` recipient_name, `{{3}}` service_name | _TBD_ | Pending |
+| 5 | `ush_gift_claimed_sender` | `gift.claimed` → **Sender** (recipient opened/claimed gift) | `app/events/handlers/gifts/gift_claimed.py` | Utility | `ar` / `en` | `{{1}}` recipient_name, `{{2}}` voucher_number | _TBD_ | Pending |
+| 6 | `ush_gift_redeemed_sender` | `gift.redeemed` → **Sender** (recipient redeemed gift) | `app/events/handlers/gifts/gift_redeemed_purchase.py` | Utility | `ar` / `en` | `{{1}}` recipient_name, `{{2}}` service_name | _TBD_ | Pending |
 
 ### B. Bookings (`ushbooknpay`)
 

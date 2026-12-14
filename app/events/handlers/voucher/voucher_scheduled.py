@@ -29,6 +29,10 @@ from app.integrations.ushbooknpay_client import UshBookNPayClient
 from app.invoicing.triggers import is_split_payment_data, trigger_voucher_invoice
 from app.notifications.application.channel_resolver import ChannelResolver
 from app.notifications.application.notification_service import NotificationService
+from app.notifications.application.whatsapp_templates import (
+    TEMPLATE_VOUCHER_SCHEDULED_SENDER,
+    build_voucher_scheduled_sender_components,
+)
 from app.notifications.domain.enums import NotificationStatus
 from app.notifications.domain.value_objects import NotificationRequest
 
@@ -91,6 +95,7 @@ class VoucherScheduledHandler(EventHandler):
 
         vctx = _build_voucher_context(data)
         vctx["scheduled_delivery_at"] = scheduled_at_raw
+        vctx["scheduled_delivery_display"] = _fmt_scheduled_datetime_ar(scheduled_at_raw)
 
         # ── 1 & 2. Accounting invoice + payment record ───────────────────────
         # Split-paid vouchers already have dedicated per-leg invoices in ushanr
@@ -252,6 +257,9 @@ class VoucherScheduledHandler(EventHandler):
                         customer_id=None,
                         booking_id=voucher_id or None,
                         correlation_id=correlation_id,
+                        wa_template_name=TEMPLATE_VOUCHER_SCHEDULED_SENDER,
+                        wa_template_language="ar",
+                        wa_template_components=build_voucher_scheduled_sender_components(vctx),
                     )
                     service = getattr(context, "notification_service", None) or NotificationService(context)
                     await service.send(req)

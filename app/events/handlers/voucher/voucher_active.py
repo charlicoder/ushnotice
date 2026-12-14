@@ -28,7 +28,9 @@ from app.notifications.application.notification_service import NotificationServi
 from app.notifications.domain.enums import NotificationChannel, NotificationStatus
 from app.notifications.application.whatsapp_templates import (
     TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
+    TEMPLATE_VOUCHER_DELIVERED_SENDER,
     build_gift_voucher_notification_components,
+    build_voucher_delivered_sender_components,
 )
 from app.notifications.domain.value_objects import NotificationRequest, Recipient
 
@@ -864,6 +866,9 @@ class VoucherActiveHandler:
                     customer_id=None,
                     booking_id=voucher_id or None,
                     correlation_id=correlation_id,
+                    wa_template_name=TEMPLATE_VOUCHER_DELIVERED_SENDER,
+                    wa_template_language="ar",
+                    wa_template_components=build_voucher_delivered_sender_components(vctx),
                 )
                 notification = await service.send(req)
                 status_val = getattr(notification, "status", None)
