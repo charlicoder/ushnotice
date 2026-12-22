@@ -49,11 +49,13 @@ def _invoicing_enabled() -> bool:
 
 
 def is_split_payment_data(data: dict[str, Any]) -> bool:
-    """Return True when the event payload represents a split-paid booking or voucher.
+    """Return True when the event payload represents a split-paid or multi-invoice
+    (supplementary additional-service) booking or voucher.
 
-    Each split payment leg already has its own dedicated invoice in ushanr and its
-    own payment record in ushbooknpay, so ushnotice must NOT create an extra
-    full-amount invoice or overwrite the split payment rows' invoice numbers.
+    Each split payment leg or supplementary charge already has its own dedicated
+    invoice in ushanr and its own payment record in ushbooknpay, so ushnotice must
+    NOT create an extra full-amount invoice or overwrite those payment rows' invoice
+    numbers (while still sending SMS/WhatsApp/email notifications).
     """
     if not isinstance(data, dict):
         return False
@@ -65,15 +67,23 @@ def is_split_payment_data(data: dict[str, Any]) -> bool:
             return True
         if isinstance(pdata.get("split_payments"), list) and len(pdata["split_payments"]) > 0:
             return True
+        if isinstance(pdata.get("supplementary_invoices"), list) and len(pdata["supplementary_invoices"]) > 0:
+            return True
         if isinstance(pdata.get("invoices"), list) and any(
             isinstance(inv, dict)
-            and (inv.get("invoice_role") == "split_payment" or inv.get("split_leg") is not None)
+            and (
+                inv.get("invoice_role") in ("split_payment", "additional_service")
+                or inv.get("split_leg") is not None
+            )
             for inv in pdata["invoices"]
         ):
             return True
     if isinstance(data.get("invoices"), list) and any(
         isinstance(inv, dict)
-        and (inv.get("invoice_role") == "split_payment" or inv.get("split_leg") is not None)
+        and (
+            inv.get("invoice_role") in ("split_payment", "additional_service")
+            or inv.get("split_leg") is not None
+        )
         for inv in data["invoices"]
     ):
         return True
