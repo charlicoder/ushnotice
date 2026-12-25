@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 
 from app.api.deps import DBSession, RequireAuth
 from app.common.pagination import PaginatedResponse, PaginationParams
@@ -126,3 +127,83 @@ async def resend_notification(
     )
 
     return {"message": "Notification scheduled for resend in background", "notification_id": notification_id}
+
+
+class SendVoucherWhatsAppReminderRequest(BaseModel):
+    phone_number: str = Field(..., min_length=6, description="Recipient phone number in E.164 or local format")
+    recipient_name: str = Field(default="Valued Guest")
+    sender_name: str = Field(default="USH Spa")
+    secret_code: str = Field(default="")
+    public_token: str = Field(default="")
+    gift_card_url: str = Field(default="")
+    message: str = Field(default="", description="Optional fallback/custom text body")
+    voucher_id: str | None = Field(default=None)
+    voucher_number: str | None = Field(default=None)
+    use_template: bool = Field(default=True, description="Send via approved Meta template (recommended for outbound)")
+
+
+@router.post("/whatsapp/voucher-reminder", summary="Send Gift Voucher Reminder via Meta WhatsApp Cloud API")
+async def send_voucher_whatsapp_reminder(
+    body: SendVoucherWhatsAppReminderRequest,
+) -> dict[str, object]:
+    """Send a gift voucher reminder directly via Meta WhatsApp Business Cloud API (+96522066603)."""
+    import re
+    from app.notifications.application.whatsapp_templates import (
+        TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
+        build_gift_voucher_notification_components,
+    )
+    from app.providers.factory import get_whatsapp_provider
+
+    raw_phone = body.phone_number.strip()
+    digits = re.sub(r"[^\d]", "", raw_phone)
+    if not digits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A valid recipient phone number is required.",
+        )
+    if len(digits) == 8:
+        digits = f"965{digits}"
+    e164_phone = f"+{digits}"
+
+    provider = get_whatsapp_provider()
+
+    if body.use_template:
+        gctx = {
+            "recipient_name": body.recipient_name or "Valued Guest",
+            "sender_name": body.sender_name or "USH Spa",
+            "secret_code": body.secret_code or body.voucher_number or "",
+            "public_token": body.public_token or "",
+            "gift_card_url": body.gift_card_url or "",
+        }
+        components = build_gift_voucher_notification_components(gctx)
+        result = await provider.send_message(
+            to=e164_phone,
+            body=body.message or "",
+            template_name=TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
+            template_language="ar",
+            template_components=components,
+        )
+    else:
+        if not body.message.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Message content is required when use_template is false.",
+            )
+        result = await provider.send_message(
+            to=e164_phone,
+            body=body.message.strip(),
+        )
+
+    if not result.success:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=result.error_message or f"Meta WhatsApp API error ({result.error_code})",
+        )
+
+    return {
+        "success": True,
+        "provider": "meta",
+        "message_id": result.provider_message_id,
+        "recipient": e164_phone,
+        "template_name": TEMPLATE_GIFT_VOUCHER_NOTIFICATION if body.use_template else None,
+    }
