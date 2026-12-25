@@ -45,6 +45,10 @@ TEMPLATE_VOUCHER_DELIVERED_SENDER_ID = "1178227321332756"
 TEMPLATE_VOUCHER_SCHEDULED_SENDER = "ush_voucher_scheduled_sender"
 TEMPLATE_VOUCHER_SCHEDULED_SENDER_ID = "2083665885670374"
 
+# Sent to the RECIPIENT when staff clicks Share Reminder -> WhatsApp in ushdesk.
+TEMPLATE_GIFT_VOUCHER_SHARE_REMINDER_RECIPIENT = "gift_voucher_share_reminder_recipient"
+TEMPLATE_GIFT_VOUCHER_SHARE_REMINDER_RECIPIENT_ID = "4222828381352514"
+
 
 def _text_param(value: str) -> dict:
     """Shorthand for a single text-type body parameter."""
@@ -286,6 +290,63 @@ def build_voucher_scheduled_sender_components(vctx: dict) -> list[dict]:
         {
             "type": "body",
             "parameters": body_params,
+        },
+        {
+            "type": "button",
+            "sub_type": "url",
+            "index": "0",
+            "parameters": [
+                {
+                    "type": "text",
+                    "text": token_suffix,
+                }
+            ],
+        },
+    ]
+
+
+# ── Template 5: gift_voucher_share_reminder_recipient (ID: 4222828381352514) ──
+
+def build_gift_voucher_share_reminder_components(gctx: dict) -> list[dict]:
+    """Build Meta template components for ``gift_voucher_share_reminder_recipient``.
+
+    Verified template components in Meta (WABA 2024200138540442, en):
+        1. Header (format: IMAGE) -> requires image link parameter
+        2. Body (2 text parameters):
+            {{1}} sender_name   — name of the person who sent the gift
+            {{2}} gift_message  — gift message (sanitized for Meta parameter rules)
+        3. Button (URL type, index 0):
+            {{1}} public_token  — dynamic URL suffix for https://ushwellness.com/gift/
+    """
+    import re
+
+    header_img = _resolve_header_image(gctx)
+    raw_sender = str(gctx.get("sender_name") or gctx.get("gift_from") or "USH Spa").strip()
+    sender_clean = re.sub(r"\s+", " ", raw_sender) or "USH Spa"
+
+    raw_msg = str(gctx.get("gift_message") or "").strip()
+    msg_clean = re.sub(r"\s+", " ", raw_msg) or "Wishing you moments of care & serenity"
+
+    token_suffix = _resolve_gift_token_suffix(gctx)
+
+    return [
+        {
+            "type": "header",
+            "parameters": [
+                {
+                    "type": "image",
+                    "image": {
+                        "link": header_img,
+                    },
+                }
+            ],
+        },
+        {
+            "type": "body",
+            "parameters": [
+                _text_param(sender_clean),
+                _text_param(msg_clean),
+            ],
         },
         {
             "type": "button",

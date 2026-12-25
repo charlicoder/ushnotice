@@ -133,6 +133,7 @@ class SendVoucherWhatsAppReminderRequest(BaseModel):
     phone_number: str = Field(..., min_length=6, description="Recipient phone number in E.164 or local format")
     recipient_name: str = Field(default="Valued Guest")
     sender_name: str = Field(default="USH Spa")
+    gift_message: str = Field(default="")
     secret_code: str = Field(default="")
     public_token: str = Field(default="")
     gift_card_url: str = Field(default="")
@@ -149,8 +150,8 @@ async def send_voucher_whatsapp_reminder(
     """Send a gift voucher reminder directly via Meta WhatsApp Business Cloud API (+96522066603)."""
     import re
     from app.notifications.application.whatsapp_templates import (
-        TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
-        build_gift_voucher_notification_components,
+        TEMPLATE_GIFT_VOUCHER_SHARE_REMINDER_RECIPIENT,
+        build_gift_voucher_share_reminder_components,
     )
     from app.providers.factory import get_whatsapp_provider
 
@@ -171,16 +172,17 @@ async def send_voucher_whatsapp_reminder(
         gctx = {
             "recipient_name": body.recipient_name or "Valued Guest",
             "sender_name": body.sender_name or "USH Spa",
+            "gift_message": body.gift_message or "",
             "secret_code": body.secret_code or body.voucher_number or "",
             "public_token": body.public_token or "",
             "gift_card_url": body.gift_card_url or "",
         }
-        components = build_gift_voucher_notification_components(gctx)
+        components = build_gift_voucher_share_reminder_components(gctx)
         result = await provider.send_message(
             to=e164_phone,
             body=body.message or "",
-            template_name=TEMPLATE_GIFT_VOUCHER_NOTIFICATION,
-            template_language="ar",
+            template_name=TEMPLATE_GIFT_VOUCHER_SHARE_REMINDER_RECIPIENT,
+            template_language="en",
             template_components=components,
         )
     else:
@@ -205,5 +207,5 @@ async def send_voucher_whatsapp_reminder(
         "provider": "meta",
         "message_id": result.provider_message_id,
         "recipient": e164_phone,
-        "template_name": TEMPLATE_GIFT_VOUCHER_NOTIFICATION if body.use_template else None,
+        "template_name": TEMPLATE_GIFT_VOUCHER_SHARE_REMINDER_RECIPIENT if body.use_template else None,
     }
